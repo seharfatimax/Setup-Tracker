@@ -4,6 +4,9 @@
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
 <title>Setup Tracker</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
 <style>
   *{box-sizing:border-box;margin:0;padding:0}
   body{background:#0d0d14;color:#e0e0f0;font-family:'JetBrains Mono',monospace,sans-serif;min-height:100vh}
@@ -12,437 +15,486 @@
   input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none}
   .drop-zone{border:2px dashed #3a3a5c;border-radius:10px;padding:20px;text-align:center;cursor:pointer;transition:all .2s}
   .drop-zone:hover,.drop-zone.drag-over{border-color:#4f8ef7;background:#4f8ef711}
-  .img-thumb{position:relative;display:inline-block;cursor:pointer}
-  .img-thumb:hover .del-img{opacity:1}
-  .del-img{position:absolute;top:-6px;right:-6px;background:#ff6b6b;border:none;border-radius:50%;
-    width:18px;height:18px;color:#fff;font-size:11px;cursor:pointer;opacity:0;transition:opacity .2s;
-    display:flex;align-items:center;justify-content:center}
+  .img-thumb{position:relative;flex-shrink:0}
+  .img-thumb .del-img{position:absolute;top:-6px;right:-6px;background:#ff6b6b;border:none;border-radius:50%;
+    width:18px;height:18px;color:#fff;font-size:10px;cursor:pointer;display:none;align-items:center;justify-content:center;line-height:1}
+  .img-thumb:hover .del-img{display:flex}
   .lightbox{position:fixed;inset:0;background:#000000ee;z-index:2000;display:flex;align-items:center;justify-content:center;cursor:zoom-out;padding:20px}
   .lightbox img{max-width:100%;max-height:90vh;border-radius:8px;object-fit:contain}
   .toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#1e1e30;border:1px solid #3a3a5c;
-    color:#e0e0f0;padding:10px 20px;border-radius:10px;font-size:13px;z-index:3000;pointer-events:none;opacity:0;transition:opacity .3s}
+    color:#e0e0f0;padding:10px 20px;border-radius:10px;font-size:13px;z-index:3000;pointer-events:none;
+    opacity:0;transition:opacity .3s;white-space:nowrap}
   .toast.show{opacity:1}
-  .spinner{display:inline-block;width:14px;height:14px;border:2px solid #3a3a5c;border-top-color:#4f8ef7;border-radius:50%;animation:spin .7s linear infinite}
-  @keyframes spin{to{transform:rotate(360deg)}}
 </style>
 </head>
 <body>
-<div id="root"><div style="display:flex;align-items:center;justify-content:center;height:100vh;color:#555;font-size:14px">Connecting to Firebase…</div></div>
+<div id="root"></div>
 
 <script type="module">
-import { initializeApp } from "https://www.gstatic.com/firebasejs/12.13.0/firebase-app.js";
-import { getFirestore, collection, addDoc, updateDoc, deleteDoc, doc, onSnapshot, serverTimestamp, query, orderBy }
-  from "https://www.gstatic.com/firebasejs/12.13.0/firebase-firestore.js";
+import{initializeApp}from"https://www.gstatic.com/firebasejs/12.13.0/firebase-app.js";
+import{getFirestore,collection,addDoc,updateDoc,deleteDoc,doc,onSnapshot,serverTimestamp,query,orderBy}
+  from"https://www.gstatic.com/firebasejs/12.13.0/firebase-firestore.js";
 
-const firebaseConfig = {
-  apiKey: "AIzaSyD2T-Id_V8dsi-467KpGOYDZitpYm7qIYI",
-  authDomain: "setup-tracker-bef2e.firebaseapp.com",
-  projectId: "setup-tracker-bef2e",
-  storageBucket: "setup-tracker-bef2e.firebasestorage.app",
-  messagingSenderId: "106988104857",
-  appId: "1:106988104857:web:d797bc5eb8be3df5241c08"
+const app=initializeApp({
+  apiKey:"AIzaSyD2T-Id_V8dsi-467KpGOYDZitpYm7qIYI",
+  authDomain:"setup-tracker-bef2e.firebaseapp.com",
+  projectId:"setup-tracker-bef2e",
+  storageBucket:"setup-tracker-bef2e.firebasestorage.app",
+  messagingSenderId:"106988104857",
+  appId:"1:106988104857:web:d797bc5eb8be3df5241c08"
+});
+const db=getFirestore(app);
+const col=collection(db,"setups");
+
+window.__db=db; window.__col=col;
+window.__firebase={addDoc,updateDoc,deleteDoc,doc,serverTimestamp};
+</script>
+
+<script type="text/babel">
+const {useState,useEffect,useRef,useCallback,memo}=React;
+
+const STATUSES=["Pending","Triggered","Taken","Missed","Invalidated"];
+const DIRECTIONS=["Long","Short"];
+const TIMEFRAMES=["1m","5m","15m","1H","4H","Daily","Weekly"];
+const S={
+  Pending:   {badge:"#856404",bg:"#fff3cd"},
+  Triggered: {badge:"#084298",bg:"#cfe2ff"},
+  Taken:     {badge:"#0f5132",bg:"#d1e7dd"},
+  Missed:    {badge:"#842029",bg:"#f8d7da"},
+  Invalidated:{badge:"#495057",bg:"#e9ecef"},
 };
+const EMPTY={ticker:"",direction:"Long",entry:"",stop:"",target:"",timeframe:"4H",thesis:"",status:"Pending",images:[]};
 
-const app = initializeApp(firebaseConfig);
-const db  = getFirestore(app);
-const col = collection(db, "setups");
-
-// ── Constants ───────────────────────────────────────────────────────────────
-const STATUSES  = ["Pending","Triggered","Taken","Missed","Invalidated"];
-const DIRECTIONS= ["Long","Short"];
-const TIMEFRAMES= ["1m","5m","15m","1H","4H","Daily","Weekly"];
-const S = {
-  Pending:    {badge:"#856404", bg:"#fff3cd"},
-  Triggered:  {badge:"#084298", bg:"#cfe2ff"},
-  Taken:      {badge:"#0f5132", bg:"#d1e7dd"},
-  Missed:     {badge:"#842029", bg:"#f8d7da"},
-  Invalidated:{badge:"#495057", bg:"#e9ecef"},
-};
-const EMPTY = {ticker:"",direction:"Long",entry:"",stop:"",target:"",timeframe:"4H",thesis:"",status:"Pending",images:[]};
-
-// ── Helpers ─────────────────────────────────────────────────────────────────
-function rrVal(e,s,t){
+function rrCalc(e,s,t){
   const ev=parseFloat(e),sv=parseFloat(s),tv=parseFloat(t);
   if(!ev||!sv||!tv||ev===sv)return null;
   return Math.abs((tv-ev)/(ev-sv));
 }
 function toBase64(file){return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=rej;r.readAsDataURL(file);})}
-function showToast(msg,color="#3ddc97"){
-  let t=document.getElementById("toast");
-  t.textContent=msg; t.style.borderColor=color; t.classList.add("show");
-  setTimeout(()=>t.classList.remove("show"),2500);
+
+// ── Toast ─────────────────────────────────────────────────────────────────────
+function useToast(){
+  const [msg,setMsg]=useState(null);
+  const [color,setColor]=useState("#3ddc97");
+  const timerRef=useRef();
+  const show=useCallback((m,c="#3ddc97")=>{
+    setMsg(m);setColor(c);
+    clearTimeout(timerRef.current);
+    timerRef.current=setTimeout(()=>setMsg(null),2500);
+  },[]);
+  const Toast=msg?<div className="toast show" style={{borderColor:color}}>{msg}</div>:null;
+  return{show,Toast};
 }
-function $(id){return document.getElementById(id)}
 
-// ── State ────────────────────────────────────────────────────────────────────
-let setups   = [];
-let filter   = "All";
-let search   = "";
-let modal    = null;   // null | "new" | setup-object
-let lightbox = null;
-let saving   = false;
+// ── ImageUploader ─────────────────────────────────────────────────────────────
+const ImageUploader=memo(({images,onChange,onLightbox})=>{
+  const [dragging,setDragging]=useState(false);
+  const inputRef=useRef();
 
-// ── Firestore real-time listener ─────────────────────────────────────────────
-const q = query(col, orderBy("createdAt","desc"));
-onSnapshot(q, snap => {
-  setups = snap.docs.map(d=>({id:d.id, ...d.data()}));
-  render();
-}, err => {
-  showToast("Firebase error: "+err.message,"#ff6b6b");
+  const handleFiles=useCallback(async(files)=>{
+    const valid=[...files].filter(f=>f.type.startsWith("image/"));
+    if(!valid.length)return;
+    const b64s=await Promise.all(valid.map(toBase64));
+    onChange([...(images||[]),...b64s]);
+  },[images,onChange]);
+
+  const onDrop=useCallback((e)=>{e.preventDefault();setDragging(false);handleFiles(e.dataTransfer.files);},[handleFiles]);
+  const remove=useCallback((i)=>onChange((images||[]).filter((_,idx)=>idx!==i)),[images,onChange]);
+
+  return(
+    <div>
+      <div style={{fontSize:11,color:"#555",marginBottom:8}}>
+        Drag, click, or <kbd style={{background:"#2a2a3e",padding:"1px 5px",borderRadius:4,fontSize:10}}>Ctrl+V</kbd> to paste
+      </div>
+      {(images||[]).length>0&&(
+        <div style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:10}}>
+          {images.map((src,i)=>(
+            <div key={i} className="img-thumb" style={{width:80,height:60,borderRadius:8,overflow:"hidden",border:"1px solid #3a3a5c",cursor:"zoom-in"}}
+              onClick={()=>onLightbox(src)}>
+              <img src={src} style={{width:"100%",height:"100%",objectFit:"cover"}}/>
+              <button className="del-img" onClick={e=>{e.stopPropagation();remove(i)}}>✕</button>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className={`drop-zone${dragging?" drag-over":""}`}
+        onDragOver={e=>{e.preventDefault();setDragging(true)}}
+        onDragLeave={()=>setDragging(false)}
+        onDrop={onDrop}
+        onClick={()=>inputRef.current.click()}>
+        <div style={{fontSize:22,marginBottom:4}}>📸</div>
+        <div style={{fontSize:12,color:"#555"}}>Drop screenshot here or click to browse</div>
+        <input ref={inputRef} type="file" accept="image/*" multiple style={{display:"none"}}
+          onChange={e=>handleFiles(e.target.files)}/>
+      </div>
+    </div>
+  );
 });
 
-// ── Firestore CRUD ────────────────────────────────────────────────────────────
-async function saveSetup(form){
-  if(saving)return; saving=true;
-  try{
-    const {id,...data} = form;
-    data.updatedAt = serverTimestamp();
-    if(id){
-      await updateDoc(doc(db,"setups",id), data);
-      showToast("Setup updated ✓");
-    } else {
-      data.createdAt = serverTimestamp();
-      data.createdDate = new Date().toLocaleDateString();
-      await addDoc(col, data);
-      showToast("Setup saved ✓");
-    }
-    closeModal();
-  } catch(e){ showToast("Save failed: "+e.message,"#ff6b6b"); }
-  saving=false;
-}
+// ── Modal ─────────────────────────────────────────────────────────────────────
+// Fully self-contained — uses local state, never causes parent re-render while typing
+const Modal=memo(({initial,onClose,onSave,saving})=>{
+  const [form,setForm]=useState({...EMPTY,...initial,images:initial?.images||[]});
+  const [lightbox,setLightbox]=useState(null);
+  const f=useCallback((k,v)=>setForm(p=>({...p,[k]:v})),[]);
+  const handleImgs=useCallback((imgs)=>setForm(p=>({...p,images:imgs})),[]);
 
-async function setStatus(id, status){
-  try{
-    await updateDoc(doc(db,"setups",id),{status, updatedAt:serverTimestamp()});
-    showToast("→ "+status);
-  }catch(e){showToast("Error: "+e.message,"#ff6b6b");}
-}
+  // Paste handler scoped to modal
+  useEffect(()=>{
+    const handler=async(e)=>{
+      const items=[...(e.clipboardData?.items||[])].filter(i=>i.type.startsWith("image/"));
+      if(!items.length)return;
+      const files=items.map(i=>i.getAsFile()).filter(Boolean);
+      const b64s=await Promise.all(files.map(toBase64));
+      setForm(p=>({...p,images:[...(p.images||[]),...b64s]}));
+    };
+    document.addEventListener("paste",handler);
+    return()=>document.removeEventListener("paste",handler);
+  },[]);
 
-async function delSetup(id){
-  if(!confirm("Delete this setup?"))return;
-  try{ await deleteDoc(doc(db,"setups",id)); showToast("Deleted","#ff6b6b"); }
-  catch(e){ showToast("Error: "+e.message,"#ff6b6b"); }
-}
-
-// ── Modal state ───────────────────────────────────────────────────────────────
-function openNew(){ modal={...EMPTY}; render(); }
-function openEdit(s){ modal={...s, images:s.images||[]}; render(); }
-function closeModal(){ modal=null; render(); }
-
-function modalField(k,v){
-  if(!modal)return;
-  modal={...modal,[k]:v};
-  renderModal();
-}
-
-// ── Image helpers ─────────────────────────────────────────────────────────────
-async function handleImageFiles(files){
-  if(!modal)return;
-  const valid=[...files].filter(f=>f.type.startsWith("image/"));
-  if(!valid.length)return;
-  const b64s=await Promise.all(valid.map(toBase64));
-  modal={...modal,images:[...(modal.images||[]),...b64s]};
-  renderModal();
-}
-
-function removeImage(idx){
-  if(!modal)return;
-  modal={...modal,images:(modal.images||[]).filter((_,i)=>i!==idx)};
-  renderModal();
-}
-
-// ── Paste listener ────────────────────────────────────────────────────────────
-document.addEventListener("paste", async e=>{
-  if(!modal)return;
-  const items=[...(e.clipboardData?.items||[])].filter(i=>i.type.startsWith("image/"));
-  if(!items.length)return;
-  await handleImageFiles(items.map(i=>i.getAsFile()).filter(Boolean));
-});
-
-// ── Render ────────────────────────────────────────────────────────────────────
-function inp(extra=""){ return `background:#1e1e30;border:1px solid #3a3a5c;border-radius:8px;padding:8px 12px;color:#e0e0f0;font-size:13px;width:100%;outline:none;font-family:inherit;${extra}`; }
-function lbl(text){ return `<div style="font-size:11px;color:#888;margin-bottom:5px">${text}</div>`; }
-
-function badgeHTML(status){
-  const st=S[status]||S.Pending;
-  return `<span style="background:${st.bg};color:${st.badge};border:1px solid ${st.badge}44;padding:2px 10px;border-radius:999px;font-size:11px;font-weight:bold;white-space:nowrap">${status}</span>`;
-}
-
-function renderModal(){
-  const el=$("modal-inner");
-  if(!el||!modal)return;
-  const f=modal;
-  const imgs=f.images||[];
-  const rr=rrVal(f.entry,f.stop,f.target);
+  const rr=rrCalc(form.entry,form.stop,form.target);
   const rrColor=rr?(rr>=2?"#3ddc97":rr>=1?"#ffd166":"#ff6b6b"):"#888";
 
-  el.innerHTML=`
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px">
-      <span style="font-weight:bold;font-size:15px">${f.id?"Edit Setup":"New Setup"}</span>
-      <button onclick="closeModal()" style="background:none;border:none;color:#888;font-size:20px;cursor:pointer">✕</button>
-    </div>
+  const inp={background:"#1e1e30",border:"1px solid #3a3a5c",borderRadius:8,
+    padding:"8px 12px",color:"#e0e0f0",fontSize:13,width:"100%",outline:"none"};
+  const lbl={fontSize:11,color:"#888",marginBottom:5,display:"block"};
 
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">
-      <div>
-        ${lbl("Ticker *")}
-        <input style="${inp()}" placeholder="BTC, AAPL…" value="${f.ticker||""}"
-          oninput="modalField('ticker',this.value.toUpperCase())"/>
-      </div>
-      <div>
-        ${lbl("Direction")}
-        <div style="display:flex;gap:8px">
-          ${DIRECTIONS.map(d=>`
-            <button onclick="modalField('direction','${d}')" style="flex:1;padding:8px 0;border-radius:8px;font-weight:bold;font-size:13px;cursor:pointer;
-              border:1px solid ${f.direction===d?(d==="Long"?"#3ddc97":"#ff6b6b"):"#3a3a5c"};
-              background:${f.direction===d?(d==="Long"?"#0f513288":"#84202988"):"#1e1e30"};
-              color:${f.direction===d?(d==="Long"?"#3ddc97":"#ff6b6b"):"#666"};font-family:inherit">
-              ${d==="Long"?"▲ Long":"▼ Short"}
-            </button>`).join("")}
+  return(
+    <div style={{position:"fixed",inset:0,background:"#000000cc",zIndex:1000,display:"flex",alignItems:"center",justifyContent:"center",padding:16}}
+      onClick={e=>{if(e.target===e.currentTarget)onClose();}}>
+      <div style={{background:"#16162a",border:"1px solid #3a3a5c",borderRadius:16,padding:24,
+        width:"100%",maxWidth:580,maxHeight:"92vh",overflowY:"auto"}}
+        onClick={e=>e.stopPropagation()}>
+
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20}}>
+          <span style={{fontWeight:"bold",fontSize:15}}>{initial?.id?"Edit Setup":"New Setup"}</span>
+          <button onClick={onClose} style={{background:"none",border:"none",color:"#888",fontSize:20,cursor:"pointer"}}>✕</button>
+        </div>
+
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:12}}>
+          <div>
+            <label style={lbl}>Ticker *</label>
+            <input style={inp} placeholder="BTC, EURUSD…" value={form.ticker}
+              onChange={e=>f("ticker",e.target.value.toUpperCase())} autoFocus/>
+          </div>
+          <div>
+            <label style={lbl}>Direction</label>
+            <div style={{display:"flex",gap:8}}>
+              {DIRECTIONS.map(d=>(
+                <button key={d} onClick={()=>f("direction",d)} style={{
+                  flex:1,padding:"8px 0",borderRadius:8,fontWeight:"bold",fontSize:13,cursor:"pointer",
+                  border:`1px solid ${form.direction===d?(d==="Long"?"#3ddc97":"#ff6b6b"):"#3a3a5c"}`,
+                  background:form.direction===d?(d==="Long"?"#0f513288":"#84202988"):"#1e1e30",
+                  color:form.direction===d?(d==="Long"?"#3ddc97":"#ff6b6b"):"#666",fontFamily:"inherit"}}>
+                  {d==="Long"?"▲ Long":"▼ Short"}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:12,marginBottom:4}}>
+          {[["entry","Entry *"],["stop","Stop Loss"],["target","Target"]].map(([k,label])=>(
+            <div key={k}>
+              <label style={lbl}>{label}</label>
+              <input type="number" style={{...inp,textAlign:"right"}} placeholder="0.00"
+                value={form[k]} onChange={e=>f(k,e.target.value)}/>
+            </div>
+          ))}
+        </div>
+        <div style={{textAlign:"right",fontSize:13,fontWeight:"bold",color:rrColor,marginBottom:12,minHeight:18}}>
+          {rr?rr.toFixed(2)+"R":""}
+        </div>
+
+        <div style={{marginBottom:12}}>
+          <label style={lbl}>Timeframe</label>
+          <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
+            {TIMEFRAMES.map(tf=>(
+              <button key={tf} onClick={()=>f("timeframe",tf)} style={{
+                padding:"5px 10px",borderRadius:6,fontSize:12,fontWeight:"bold",cursor:"pointer",fontFamily:"inherit",
+                border:`1px solid ${form.timeframe===tf?"#4f8ef7":"#3a3a5c"}`,
+                background:form.timeframe===tf?"#4f8ef722":"#1e1e30",
+                color:form.timeframe===tf?"#4f8ef7":"#666"}}>
+                {tf}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div style={{marginBottom:12}}>
+          <label style={lbl}>Status</label>
+          <select style={inp} value={form.status} onChange={e=>f("status",e.target.value)}>
+            {STATUSES.map(s=><option key={s} value={s}>{s}</option>)}
+          </select>
+        </div>
+
+        <div style={{marginBottom:16}}>
+          <label style={lbl}>Thesis / Notes</label>
+          <textarea style={{...inp,resize:"vertical",minHeight:64}}
+            placeholder="Why is this valid? Key confluence, structure…"
+            value={form.thesis} onChange={e=>f("thesis",e.target.value)}/>
+        </div>
+
+        <div style={{background:"#0d0d1a",borderRadius:10,padding:14,marginBottom:20}}>
+          <div style={{fontSize:12,color:"#aaa",marginBottom:8}}>📸 Chart Screenshots</div>
+          <ImageUploader images={form.images} onChange={handleImgs} onLightbox={setLightbox}/>
+        </div>
+
+        <div style={{display:"flex",justifyContent:"flex-end",gap:10}}>
+          <button onClick={onClose} style={{padding:"9px 20px",borderRadius:8,border:"1px solid #3a3a5c",
+            background:"#1e1e30",color:"#888",fontSize:13,cursor:"pointer",fontFamily:"inherit"}}>Cancel</button>
+          <button onClick={()=>{if(form.ticker.trim()&&form.entry)onSave(form);}}
+            style={{padding:"9px 24px",borderRadius:8,border:"none",background:"#4f8ef7",
+            color:"#fff",fontSize:13,fontWeight:"bold",cursor:"pointer",fontFamily:"inherit",opacity:saving?.5:1}}>
+            {saving?"Saving…":(initial?.id?"Update":"Save Setup")}
+          </button>
         </div>
       </div>
-    </div>
 
-    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin-bottom:4px">
-      ${[["entry","Entry *"],["stop","Stop Loss"],["target","Target"]].map(([k,label])=>`
-        <div>
-          ${lbl(label)}
-          <input type="number" style="${inp("text-align:right")}" placeholder="0.00" value="${f[k]||""}"
-            oninput="modalField('${k}',this.value)"/>
-        </div>`).join("")}
+      {lightbox&&(
+        <div className="lightbox" onClick={()=>setLightbox(null)}>
+          <img src={lightbox} onClick={e=>e.stopPropagation()}/>
+          <button onClick={()=>setLightbox(null)} style={{position:"fixed",top:16,right:16,background:"#ff6b6b",
+            border:"none",borderRadius:"50%",width:32,height:32,color:"#fff",fontSize:16,cursor:"pointer"}}>✕</button>
+        </div>
+      )}
     </div>
-    <div style="text-align:right;font-size:12px;margin-bottom:12px;font-weight:bold;color:${rrColor}">
-      ${rr?rr.toFixed(1)+"R":""}
-    </div>
+  );
+});
 
-    <div style="margin-bottom:12px">
-      ${lbl("Timeframe")}
-      <div style="display:flex;gap:6px;flex-wrap:wrap">
-        ${TIMEFRAMES.map(tf=>`
-          <button onclick="modalField('timeframe','${tf}')" style="padding:5px 10px;border-radius:6px;font-size:12px;font-weight:bold;cursor:pointer;font-family:inherit;
-            border:1px solid ${f.timeframe===tf?"#4f8ef7":"#3a3a5c"};
-            background:${f.timeframe===tf?"#4f8ef722":"#1e1e30"};
-            color:${f.timeframe===tf?"#4f8ef7":"#666"}">${tf}</button>`).join("")}
+// ── Card ──────────────────────────────────────────────────────────────────────
+const Card=memo(({s,onEdit,onDelete,onStatus,onLightbox})=>{
+  const st=S[s.status]||S.Pending;
+  const rr=rrCalc(s.entry,s.stop,s.target);
+  const rrColor=rr?(rr>=2?"#3ddc97":rr>=1?"#ffd166":"#ff6b6b"):"";
+  const imgs=s.images||[];
+  return(
+    <div style={{background:"#13131f",border:`1px solid ${st.badge}33`,borderRadius:14,padding:"14px 16px"}}>
+      <div style={{display:"flex",alignItems:"flex-start",justifyContent:"space-between",gap:8,flexWrap:"wrap"}}>
+        <div style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap"}}>
+          <span style={{fontSize:16,fontWeight:"bold",color:"#fff"}}>{s.ticker}</span>
+          <span style={{background:st.bg,color:st.badge,border:`1px solid ${st.badge}44`,
+            padding:"2px 10px",borderRadius:999,fontSize:11,fontWeight:"bold"}}>{s.status}</span>
+          <span style={{fontSize:12,fontWeight:"bold",color:s.direction==="Long"?"#3ddc97":"#ff6b6b"}}>
+            {s.direction==="Long"?"▲":"▼"} {s.direction}
+          </span>
+          <span style={{fontSize:11,color:"#555",background:"#1e1e30",padding:"2px 8px",borderRadius:6}}>{s.timeframe}</span>
+          {rr&&<span style={{fontSize:12,fontWeight:"bold",color:rrColor}}>{rr.toFixed(2)}R</span>}
+          {s.createdDate&&<span style={{fontSize:11,color:"#333"}}>{s.createdDate}</span>}
+        </div>
+        <div style={{display:"flex",gap:6}}>
+          <button onClick={()=>onEdit(s)} style={{padding:"4px 10px",borderRadius:6,border:"1px solid #3a3a5c",background:"#1e1e30",color:"#888",fontSize:11,cursor:"pointer",fontFamily:"inherit"}}>Edit</button>
+          <button onClick={()=>onDelete(s.id)} style={{padding:"4px 10px",borderRadius:6,border:"1px solid #3a3a5c",background:"#1e1e30",color:"#ff6b6b",fontSize:11,cursor:"pointer",fontFamily:"inherit"}}>✕</button>
+        </div>
+      </div>
+
+      <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:8,marginTop:12,fontSize:12}}>
+        <div><span style={{color:"#555"}}>Entry </span><span style={{color:"#fff",fontWeight:"bold"}}>{s.entry||"—"}</span></div>
+        <div><span style={{color:"#555"}}>Stop </span><span style={{color:"#ff6b6b",fontWeight:"bold"}}>{s.stop||"—"}</span></div>
+        <div><span style={{color:"#555"}}>Target </span><span style={{color:"#3ddc97",fontWeight:"bold"}}>{s.target||"—"}</span></div>
+      </div>
+
+      {s.thesis&&<div style={{fontSize:12,color:"#777",marginTop:10,paddingTop:10,borderTop:"1px solid #1e1e30",lineHeight:1.6}}>{s.thesis}</div>}
+
+      {imgs.length>0&&(
+        <div style={{display:"flex",gap:8,flexWrap:"wrap",marginTop:12,paddingTop:10,borderTop:"1px solid #1e1e30",alignItems:"center"}}>
+          <span style={{fontSize:11,color:"#444"}}>📸 {imgs.length} chart{imgs.length>1?"s":""}</span>
+          {imgs.map((src,i)=>(
+            <div key={i} onClick={()=>onLightbox(src)} style={{width:72,height:52,borderRadius:7,overflow:"hidden",
+              border:"1px solid #2a2a3e",cursor:"zoom-in",flexShrink:0}}>
+              <img src={src} style={{width:"100%",height:"100%",objectFit:"cover"}}/>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div style={{display:"flex",gap:6,marginTop:12,flexWrap:"wrap"}}>
+        {STATUSES.filter(st=>st!==s.status).map(st=>{
+          const c=S[st];
+          return(
+            <button key={st} onClick={()=>onStatus(s.id,st)} style={{
+              padding:"3px 10px",borderRadius:999,fontSize:11,fontWeight:"bold",cursor:"pointer",fontFamily:"inherit",
+              border:`1px solid ${c.badge}55`,background:c.bg+"44",color:c.badge}}>
+              → {st}
+            </button>
+          );
+        })}
       </div>
     </div>
+  );
+});
 
-    <div style="margin-bottom:12px">
-      ${lbl("Status")}
-      <select style="${inp()}" onchange="modalField('status',this.value)">
-        ${STATUSES.map(s=>`<option value="${s}" ${f.status===s?"selected":""}>${s}</option>`).join("")}
-      </select>
-    </div>
+// ── Main App ──────────────────────────────────────────────────────────────────
+function App(){
+  const [setups,setSetups]=useState([]);
+  const [modal,setModal]=useState(null); // null | EMPTY | setup
+  const [filter,setFilter]=useState("All");
+  const [search,setSearch]=useState("");
+  const [saving,setSaving]=useState(false);
+  const [lightbox,setLightbox]=useState(null);
+  const [ready,setReady]=useState(false);
+  const {show,Toast}=useToast();
 
-    <div style="margin-bottom:16px">
-      ${lbl("Thesis / Notes")}
-      <textarea style="${inp("resize:vertical;min-height:60px")}" placeholder="Why is this valid? Key confluence, structure…"
-        oninput="modalField('thesis',this.value)">${f.thesis||""}</textarea>
-    </div>
+  // Wait for Firebase module to load
+  useEffect(()=>{
+    const check=setInterval(()=>{
+      if(window.__db&&window.__col){
+        clearInterval(check);
+        setReady(true);
+      }
+    },100);
+    return()=>clearInterval(check);
+  },[]);
 
-    <div style="margin-bottom:20px;background:#0d0d1a;border-radius:10px;padding:14px">
-      <div style="font-size:12px;color:#aaa;margin-bottom:8px">📸 Chart Screenshots</div>
-      <div style="font-size:11px;color:#555;margin-bottom:8px">Drag, click, or <kbd style="background:#2a2a3e;padding:1px 5px;border-radius:4px;font-size:10px">Ctrl+V</kbd> to paste</div>
+  // Firestore listener
+  useEffect(()=>{
+    if(!ready)return;
+    const {query:q,orderBy:ob,onSnapshot:ons}=window.__firestoreHelpers||{};
+    // use dynamic import result stored on window
+    const unsubscribe=window.__onSnapshot(
+      window.__query(window.__col, window.__orderBy("createdAt","desc")),
+      snap=>{
+        setSetups(snap.docs.map(d=>({id:d.id,...d.data()})));
+      },
+      err=>show("Firebase error: "+err.message,"#ff6b6b")
+    );
+    return()=>unsubscribe();
+  },[ready]);
 
-      ${imgs.length>0?`
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
-          ${imgs.map((src,i)=>`
-            <div class="img-thumb" style="width:80px;height:60px;border-radius:8px;overflow:hidden;border:1px solid #3a3a5c;position:relative"
-              onclick="openLightbox('${i}')">
-              <img src="${src}" style="width:100%;height:100%;object-fit:cover"/>
-              <button class="del-img" onclick="event.stopPropagation();removeImage(${i})">✕</button>
-            </div>`).join("")}
-        </div>`:""}
+  const saveSetup=useCallback(async(form)=>{
+    setSaving(true);
+    try{
+      const{addDoc,updateDoc,doc,serverTimestamp}=window.__firebase;
+      const{id,...data}=form;
+      data.updatedAt=serverTimestamp();
+      if(id){
+        await updateDoc(doc(window.__db,"setups",id),data);
+        show("Setup updated ✓");
+      } else {
+        data.createdAt=serverTimestamp();
+        data.createdDate=new Date().toLocaleDateString();
+        await addDoc(window.__col,data);
+        show("Saved ✓");
+      }
+      setModal(null);
+    }catch(e){show("Error: "+e.message,"#ff6b6b");}
+    setSaving(false);
+  },[show]);
 
-      <div class="drop-zone" id="drop-zone" onclick="document.getElementById('img-input').click()"
-        ondragover="event.preventDefault();this.classList.add('drag-over')"
-        ondragleave="this.classList.remove('drag-over')"
-        ondrop="this.classList.remove('drag-over');handleImageFiles(event.dataTransfer.files);event.preventDefault()">
-        <div style="font-size:22px;margin-bottom:4px">📸</div>
-        <div style="font-size:12px;color:#555">Drop screenshot here or click to browse</div>
-      </div>
-      <input id="img-input" type="file" accept="image/*" multiple style="display:none"
-        onchange="handleImageFiles(this.files)"/>
-    </div>
+  const setStatus=useCallback(async(id,status)=>{
+    const{updateDoc,doc,serverTimestamp}=window.__firebase;
+    try{await updateDoc(doc(window.__db,"setups",id),{status,updatedAt:serverTimestamp()});show("→ "+status);}
+    catch(e){show("Error","#ff6b6b");}
+  },[show]);
 
-    <div style="display:flex;justify-content:flex-end;gap:10px">
-      <button onclick="closeModal()" style="padding:9px 20px;border-radius:8px;border:1px solid #3a3a5c;background:#1e1e30;color:#888;font-size:13px;cursor:pointer;font-family:inherit">Cancel</button>
-      <button onclick="submitModal()" style="padding:9px 24px;border-radius:8px;border:none;background:#4f8ef7;color:#fff;font-size:13px;font-weight:bold;cursor:pointer;font-family:inherit">
-        ${saving?'<span class="spinner"></span>':(f.id?"Update":"Save Setup")}
-      </button>
-    </div>
-  `;
-}
+  const delSetup=useCallback(async(id)=>{
+    if(!confirm("Delete this setup?"))return;
+    const{deleteDoc,doc}=window.__firebase;
+    try{await deleteDoc(doc(window.__db,"setups",id));show("Deleted","#ff6b6b");}
+    catch(e){show("Error","#ff6b6b");}
+  },[show]);
 
-function submitModal(){
-  if(!modal||!modal.ticker||!modal.entry)return;
-  saveSetup(modal);
-}
-
-function openLightbox(idxStr){
-  if(!modal)return;
-  lightbox=(modal.images||[])[parseInt(idxStr)];
-  renderLightbox();
-}
-
-function openCardLightbox(setupId,idxStr){
-  const s=setups.find(x=>x.id===setupId);
-  if(!s)return;
-  lightbox=(s.images||[])[parseInt(idxStr)];
-  renderLightbox();
-}
-
-function closeLightbox(){ lightbox=null; renderLightbox(); }
-
-function renderLightbox(){
-  let el=$("lightbox-root");
-  if(!el){ el=document.createElement("div"); el.id="lightbox-root"; document.body.appendChild(el); }
-  if(!lightbox){ el.innerHTML=""; return; }
-  el.innerHTML=`
-    <div class="lightbox" onclick="closeLightbox()">
-      <img src="${lightbox}" onclick="event.stopPropagation()"/>
-      <button onclick="closeLightbox()" style="position:fixed;top:16px;right:16px;background:#ff6b6b;border:none;border-radius:50%;width:32px;height:32px;color:#fff;font-size:16px;cursor:pointer">✕</button>
-    </div>`;
-}
-
-function render(){
   const counts=STATUSES.reduce((a,s)=>({...a,[s]:setups.filter(x=>x.status===s).length}),{});
   const visible=setups.filter(s=>
     (filter==="All"||s.status===filter)&&
     s.ticker.toLowerCase().includes(search.toLowerCase())
   );
 
-  document.getElementById("root").innerHTML=`
-  <div style="min-height:100vh;background:#0d0d14;color:#e0e0f0;padding:16px">
-    <div style="max-width:860px;margin:0 auto">
-
-      <!-- Header -->
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:20px;flex-wrap:wrap;gap:12px">
-        <div>
-          <div style="font-size:20px;font-weight:bold;color:#fff">🎯 Setup Tracker</div>
-          <div style="font-size:12px;color:#555;margin-top:2px">
-            ${counts["Pending"]||0} pending · ${setups.length} total ·
-            <span style="color:#3ddc97;font-size:11px">● live sync</span>
-          </div>
-        </div>
-        <button onclick="openNew()" style="padding:7px 18px;border-radius:8px;border:none;background:#4f8ef7;color:#fff;font-size:13px;font-weight:bold;cursor:pointer;font-family:inherit">
-          + New Setup
-        </button>
-      </div>
-
-      <!-- Status pills -->
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px">
-        ${["All",...STATUSES].map(s=>{
-          const active=filter===s;
-          const st=S[s];
-          return `<button onclick="setFilter('${s}')" style="padding:6px 14px;border-radius:999px;font-size:12px;font-weight:bold;cursor:pointer;font-family:inherit;
-            border:1px solid ${active&&st?st.badge+"66":"#3a3a5c"};
-            background:${active&&st?st.bg:(active?"#2a2a3e":"#1a1a2e")};
-            color:${active&&st?st.badge:(active?"#fff":"#555")}">
-            ${s}${s!=="All"?` <span style="opacity:.7">${counts[s]||0}</span>`:""}
-          </button>`;
-        }).join("")}
-      </div>
-
-      <!-- Search -->
-      <input style="width:100%;background:#1a1a2e;border:1px solid #3a3a5c;border-radius:10px;padding:9px 14px;color:#e0e0f0;font-size:13px;margin-bottom:16px;outline:none;font-family:inherit"
-        placeholder="Search ticker…" value="${search}" oninput="setSearch(this.value)"/>
-
-      <!-- Cards -->
-      <div style="display:flex;flex-direction:column;gap:10px">
-        ${visible.length===0?`
-          <div style="text-align:center;color:#444;padding:60px 0;font-size:13px">
-            ${setups.length===0?"No setups yet. Hit + New Setup to log your first one.":"No setups match."}
-          </div>`
-        :visible.map(s=>{
-          const st=S[s.status]||S.Pending;
-          const rr=rrVal(s.entry,s.stop,s.target);
-          const rrColor=rr?(rr>=2?"#3ddc97":rr>=1?"#ffd166":"#ff6b6b"):"";
-          const imgs=s.images||[];
-          return `
-          <div style="background:#13131f;border:1px solid ${st.badge}33;border-radius:14px;padding:14px 16px">
-            <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;flex-wrap:wrap">
-              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-                <span style="font-size:16px;font-weight:bold;color:#fff">${s.ticker}</span>
-                ${badgeHTML(s.status)}
-                <span style="font-size:12px;font-weight:bold;color:${s.direction==="Long"?"#3ddc97":"#ff6b6b"}">
-                  ${s.direction==="Long"?"▲":"▼"} ${s.direction}
-                </span>
-                <span style="font-size:11px;color:#555;background:#1e1e30;padding:2px 8px;border-radius:6px">${s.timeframe}</span>
-                ${rr?`<span style="font-size:12px;font-weight:bold;color:${rrColor}">${rr.toFixed(1)}R</span>`:""}
-                ${s.createdDate?`<span style="font-size:11px;color:#333">${s.createdDate}</span>`:""}
-              </div>
-              <div style="display:flex;gap:6px">
-                <button onclick="openEdit(setups.find(x=>x.id==='${s.id}'))" style="padding:4px 10px;border-radius:6px;border:1px solid #3a3a5c;background:#1e1e30;color:#888;font-size:11px;cursor:pointer;font-family:inherit">Edit</button>
-                <button onclick="delSetup('${s.id}')" style="padding:4px 10px;border-radius:6px;border:1px solid #3a3a5c;background:#1e1e30;color:#ff6b6b;font-size:11px;cursor:pointer;font-family:inherit">✕</button>
-              </div>
-            </div>
-
-            <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px;font-size:12px">
-              <div><span style="color:#555">Entry </span><span style="color:#fff;font-weight:bold">${s.entry||"—"}</span></div>
-              <div><span style="color:#555">Stop </span><span style="color:#ff6b6b;font-weight:bold">${s.stop||"—"}</span></div>
-              <div><span style="color:#555">Target </span><span style="color:#3ddc97;font-weight:bold">${s.target||"—"}</span></div>
-            </div>
-
-            ${s.thesis?`<div style="font-size:12px;color:#777;margin-top:10px;padding-top:10px;border-top:1px solid #1e1e30;line-height:1.6">${s.thesis}</div>`:""}
-
-            ${imgs.length>0?`
-              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;padding-top:10px;border-top:1px solid #1e1e30;align-items:center">
-                <span style="font-size:11px;color:#444">📸 ${imgs.length} chart${imgs.length>1?"s":""}</span>
-                ${imgs.map((src,i)=>`
-                  <div onclick="openCardLightbox('${s.id}','${i}')"
-                    style="width:72px;height:52px;border-radius:7px;overflow:hidden;border:1px solid #2a2a3e;cursor:zoom-in;flex-shrink:0">
-                    <img src="${src}" style="width:100%;height:100%;object-fit:cover"/>
-                  </div>`).join("")}
-              </div>`:""}
-
-            <div style="display:flex;gap:6px;margin-top:12px;flex-wrap:wrap">
-              ${STATUSES.filter(st=>st!==s.status).map(st=>{
-                const c=S[st];
-                return `<button onclick="setStatus('${s.id}','${st}')" style="padding:3px 10px;border-radius:999px;font-size:11px;font-weight:bold;cursor:pointer;font-family:inherit;
-                  border:1px solid ${c.badge}55;background:${c.bg}44;color:${c.badge}">→ ${st}</button>`;
-              }).join("")}
-            </div>
-          </div>`;
-        }).join("")}
-      </div>
-
-      <div style="text-align:center;font-size:11px;color:#2a2a3a;margin-top:32px;padding-bottom:16px">
-        Auto-saved to Firebase · syncs across all your devices
-      </div>
+  if(!ready) return(
+    <div style={{display:"flex",alignItems:"center",justifyContent:"center",height:"100vh",color:"#555",fontSize:14}}>
+      Connecting to Firebase…
     </div>
-  </div>
+  );
 
-  <!-- Modal overlay -->
-  ${modal?`
-    <div style="position:fixed;inset:0;background:#000000cc;z-index:1000;display:flex;align-items:center;justify-content:center;padding:16px">
-      <div id="modal-inner" style="background:#16162a;border:1px solid #3a3a5c;border-radius:16px;padding:24px;width:100%;max-width:580px;max-height:92vh;overflow-y:auto">
+  return(
+    <div style={{minHeight:"100vh",background:"#0d0d14",color:"#e0e0f0",padding:16}}>
+      <div style={{maxWidth:860,margin:"0 auto"}}>
+
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:20,flexWrap:"wrap",gap:12}}>
+          <div>
+            <div style={{fontSize:20,fontWeight:"bold",color:"#fff"}}>🎯 Setup Tracker</div>
+            <div style={{fontSize:12,color:"#555",marginTop:2}}>
+              {counts["Pending"]||0} pending · {setups.length} total · <span style={{color:"#3ddc97",fontSize:11}}>● live</span>
+            </div>
+          </div>
+          <button onClick={()=>setModal({...EMPTY})} style={{padding:"7px 18px",borderRadius:8,border:"none",
+            background:"#4f8ef7",color:"#fff",fontSize:13,fontWeight:"bold",cursor:"pointer",fontFamily:"inherit"}}>
+            + New Setup
+          </button>
+        </div>
+
+        <div style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:16}}>
+          {["All",...STATUSES].map(s=>{
+            const active=filter===s;
+            const st=S[s];
+            return(
+              <button key={s} onClick={()=>setFilter(s)} style={{
+                padding:"6px 14px",borderRadius:999,fontSize:12,fontWeight:"bold",cursor:"pointer",fontFamily:"inherit",
+                border:`1px solid ${active&&st?st.badge+"66":"#3a3a5c"}`,
+                background:active&&st?st.bg:(active?"#2a2a3e":"#1a1a2e"),
+                color:active&&st?st.badge:(active?"#fff":"#555")}}>
+                {s}{s!=="All"&&<span style={{opacity:.7}}> {counts[s]||0}</span>}
+              </button>
+            );
+          })}
+        </div>
+
+        <input style={{width:"100%",background:"#1a1a2e",border:"1px solid #3a3a5c",borderRadius:10,
+          padding:"9px 14px",color:"#e0e0f0",fontSize:13,marginBottom:16,outline:"none",fontFamily:"inherit"}}
+          placeholder="Search ticker…" value={search} onChange={e=>setSearch(e.target.value)}/>
+
+        <div style={{display:"flex",flexDirection:"column",gap:10}}>
+          {visible.length===0&&(
+            <div style={{textAlign:"center",color:"#444",padding:"60px 0",fontSize:13}}>
+              {setups.length===0?"No setups yet. Hit + New Setup.":"No setups match."}
+            </div>
+          )}
+          {visible.map(s=>(
+            <Card key={s.id} s={s}
+              onEdit={setModal}
+              onDelete={delSetup}
+              onStatus={setStatus}
+              onLightbox={setLightbox}/>
+          ))}
+        </div>
+
+        <div style={{textAlign:"center",fontSize:11,color:"#2a2a3a",marginTop:32,paddingBottom:16}}>
+          Auto-saved to Firebase · syncs across all devices
+        </div>
       </div>
-    </div>`:""}
 
-  <div id="toast" class="toast"></div>
-  `;
+      {modal&&(
+        <Modal
+          initial={modal}
+          onClose={()=>setModal(null)}
+          onSave={saveSetup}
+          saving={saving}/>
+      )}
 
-  if(modal) renderModal();
+      {lightbox&&(
+        <div className="lightbox" onClick={()=>setLightbox(null)}>
+          <img src={lightbox} onClick={e=>e.stopPropagation()}/>
+          <button onClick={()=>setLightbox(null)} style={{position:"fixed",top:16,right:16,background:"#ff6b6b",
+            border:"none",borderRadius:"50%",width:32,height:32,color:"#fff",fontSize:16,cursor:"pointer"}}>✕</button>
+        </div>
+      )}
+
+      {Toast}
+    </div>
+  );
 }
 
-// ── Global handlers (called from inline HTML) ─────────────────────────────────
-window.openNew=openNew;
-window.openEdit=openEdit;
-window.closeModal=closeModal;
-window.modalField=modalField;
-window.submitModal=submitModal;
-window.handleImageFiles=handleImageFiles;
-window.removeImage=removeImage;
-window.openLightbox=openLightbox;
-window.openCardLightbox=openCardLightbox;
-window.closeLightbox=closeLightbox;
-window.setStatus=setStatus;
-window.delSetup=delSetup;
-window.setups=setups;
-window.setFilter=(f)=>{ filter=f; render(); };
-window.setSearch=(s)=>{ search=s; render(); };
+ReactDOM.createRoot(document.getElementById("root")).render(<App/>);
+</script>
 
-// Initial render
-render();
+<script type="module">
+// Store Firestore helpers on window so Babel script can access them
+import{getFirestore,collection,onSnapshot,query,orderBy}
+  from"https://www.gstatic.com/firebasejs/12.13.0/firebase-firestore.js";
+const db=window.__db;
+window.__query=query;
+window.__orderBy=orderBy;
+window.__onSnapshot=onSnapshot;
 </script>
 </body>
 </html>
